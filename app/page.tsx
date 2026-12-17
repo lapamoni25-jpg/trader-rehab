@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -145,5 +145,5 @@ export default function Home() {
   <footer className="app-footer">THE TRADER’S TRADE REHAB <span>REVIEW • LEARN • IMPROVE</span></footer></section></main>;
 }
 
-function JournalSection({number,title,subtitle,children}:{number:string;title:string;subtitle:string;children:React.ReactNode}){return <section className="journal-section"><div className="journal-section-head"><span>{number}</span><div><h2>{title}</h2><p>{subtitle}</p></div></div>{children}</section>;}
+function JournalSection({number,title,subtitle,children}:{number:string;title:string;subtitle:string;children:ReactNode}){return <section className="journal-section"><div className="journal-section-head"><span>{number}</span><div><h2>{title}</h2><p>{subtitle}</p></div></div>{children}</section>;}
 function TradeTable({trades,onOpen}:{trades:Trade[];onOpen:(t:Trade)=>void}){return <div className="table-wrap"><table><thead><tr><th>DATE</th><th>PAIR / INSTRUMENT</th><th>TIMEFRAME</th><th>DIRECTION</th><th>RESULT</th><th>NET P&amp;L</th><th></th></tr></thead><tbody>{trades.length?trades.map(t=><tr key={t.id}><td>{t.trade_date||new Date(t.traded_at).toLocaleDateString()}</td><td><b>{t.market}</b></td><td>{t.timeframe||"—"}</td><td>{t.direction}</td><td><span className={"result "+t.outcome.toLowerCase()}>{t.outcome}</span></td><td className={Number(t.pnl)>=0?"positive":"negative"}>{money(Number(t.pnl))}</td><td><button className="text-button" onClick={()=>onOpen(t)}>Review →</button></td></tr>):<tr><td colSpan={7} className="empty"><b>No journal entries yet.</b><br/>Create your first full trade review to start building your history.</td></tr>}</tbody></table></div>;}
