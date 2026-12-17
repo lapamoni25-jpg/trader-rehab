@@ -1,108 +1,149 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 
-type Trade = { id: string; market: string; direction: "Long" | "Short"; entry_price: number; exit_price: number | null; pnl: number; outcome: "Win" | "Loss" | "Breakeven"; notes: string | null; traded_at: string };
+const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  ? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) : null;
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-const supabase: SupabaseClient | null = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+type Trade = {
+  id:string; market:string; direction:"Long"|"Short"; entry_price:number; exit_price:number|null; pnl:number;
+  outcome:"Win"|"Loss"|"Breakeven"; notes:string|null; traded_at:string; trade_date:string|null; timeframe:string|null;
+  confirmation:string|null; setup_reason:string|null; market_analysis:string|null; stop_loss:number|null; take_profit:number|null;
+  planned_rr:number|null; actual_rr:number|null; followed_rules:boolean|null; price_behaved_as_expected:boolean|null;
+  what_went_well:string|null; what_to_improve:string|null; lesson_learned:string|null; emotional_state:string|null;
+  rushed_trade:boolean|null; interfered_with_sl_tp:boolean|null; what_learned:string|null; differently_next_time:string|null;
+  next_focus:string|null; before_chart_path:string|null; after_chart_path:string|null;
+};
+const blank = {
+  trade_date:new Date().toISOString().slice(0,10), timeframe:"", market:"", direction:"Long" as "Long"|"Short",
+  confirmation:"", setup_reason:"", market_analysis:"", entry_price:"", stop_loss:"", take_profit:"", planned_rr:"",
+  exit_price:"", actual_rr:"", pnl:"", outcome:"Win" as "Win"|"Loss"|"Breakeven", notes:"",
+  followed_rules:"", price_behaved_as_expected:"", what_went_well:"", what_to_improve:"", lesson_learned:"",
+  emotional_state:"", rushed_trade:"", interfered_with_sl_tp:"", what_learned:"", differently_next_time:"", next_focus:"",
+  before_chart_path:"", after_chart_path:""
+};
+type Draft = typeof blank;
+const money = (n:number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
+const boolVal = (v:string) => v === "" ? null : v === "yes";
+const yn = (v:boolean|null) => v === null ? "" : v ? "yes" : "no";
 
 export default function Home() {
-  const [session, setSession] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [mode, setMode] = useState<"login" | "signup">("signup");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [notice, setNotice] = useState("");
-  const [trades, setTrades] = useState<Trade[]>([]);
-  const [showForm, setShowForm] = useState(false);
-  const [market, setMarket] = useState("");
-  const [direction, setDirection] = useState<"Long" | "Short">("Long");
-  const [entry, setEntry] = useState("");
-  const [exit, setExit] = useState("");
-  const [pnl, setPnl] = useState("");
-  const [notes, setNotes] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [session,setSession] = useState<any>(null);
+  const [loading,setLoading] = useState(true);
+  const [trades,setTrades] = useState<Trade[]>([]);
+  const [view,setView] = useState<"overview"|"journal"|"new">("overview");
+  const [draft,setDraft] = useState<Draft>(blank);
+  const [editing,setEditing] = useState<string|null>(null);
+  const [notice,setNotice] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [beforeFile,setBeforeFile] = useState<File|null>(null);
+  const [afterFile,setAfterFile] = useState<File|null>(null);
+  const [chartUrls,setChartUrls] = useState<Record<string,string>>({});
+  const [selected,setSelected] = useState<Trade|null>(null);
+  const [authMode,setAuthMode] = useState<"signup"|"login">("signup");
+  const [email,setEmail] = useState("");
+  const [password,setPassword] = useState("");
 
-  useEffect(() => {
-    if (!supabase) { setLoading(false); return; }
-    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setLoading(false); });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession));
-    return () => listener.subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => { if (session?.user) loadTrades(); else setTrades([]); }, [session]);
-
-  async function loadTrades() {
-    if (!supabase) return;
-    const { data, error } = await supabase.from("trades").select("*").order("traded_at", { ascending: false });
-    if (error) setNotice(error.message); else setTrades((data || []) as Trade[]);
+  useEffect(()=>{
+    if(!supabase){setLoading(false);return;}
+    supabase.auth.getSession().then(({data})=>{setSession(data.session);setLoading(false);});
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((_e,s)=>setSession(s));
+    return ()=>subscription.unsubscribe();
+  },[]);
+  useEffect(()=>{if(session?.user) loadTrades(); else setTrades([]);},[session]);
+  async function loadTrades(){
+    if(!supabase)return;
+    const {data,error}=await supabase.from("trades").select("*").order("trade_date",{ascending:false}).order("created_at",{ascending:false});
+    if(error){setNotice(error.message);return;}
+    const rows=(data||[]) as Trade[];setTrades(rows);
+    const paths=rows.flatMap(t=>[t.before_chart_path,t.after_chart_path].filter(Boolean) as string[]);
+    const urls:Record<string,string>={};
+    for(const p of paths){const {data:u}=await supabase.storage.from("trade-charts").createSignedUrl(p,3600);if(u?.signedUrl)urls[p]=u.signedUrl;}
+    setChartUrls(urls);
   }
-
-  async function authenticate(event: FormEvent) {
-    event.preventDefault(); setNotice("");
-    if (!supabase) return;
-    const result = mode === "signup"
-      ? await supabase.auth.signUp({ email, password })
-      : await supabase.auth.signInWithPassword({ email, password });
-    if (result.error) setNotice(result.error.message);
-    else if (mode === "signup" && !result.data.session) setNotice("Check your email to confirm your account, then sign in.");
-    else setNotice("Welcome to Trader Rehab.");
+  async function authenticate(e:FormEvent){
+    e.preventDefault();if(!supabase)return;setNotice("");
+    const r=authMode==="signup"?await supabase.auth.signUp({email,password}):await supabase.auth.signInWithPassword({email,password});
+    if(r.error)setNotice(r.error.message);else if(authMode==="signup"&&!r.data.session)setNotice("Check your email to confirm your account, then sign in.");else setNotice("Welcome to Trader Rehab.");
   }
-
-  async function addTrade(event: FormEvent) {
-    event.preventDefault();
-    if (!supabase || !session?.user) return;
-    setSaving(true); setNotice("");
-    const numericPnl = Number(pnl);
-    const payload = { user_id: session.user.id, market, direction, entry_price: Number(entry), exit_price: exit ? Number(exit) : null, pnl: numericPnl, outcome: numericPnl > 0 ? "Win" : numericPnl < 0 ? "Loss" : "Breakeven", notes: notes || null };
-    const { error } = await supabase.from("trades").insert(payload);
-    setSaving(false);
-    if (error) setNotice(error.message);
-    else { setNotice("Trade saved."); setMarket(""); setEntry(""); setExit(""); setPnl(""); setNotes(""); setShowForm(false); loadTrades(); }
+  function startNew(){setDraft({...blank,trade_date:new Date().toISOString().slice(0,10)});setEditing(null);setBeforeFile(null);setAfterFile(null);setSelected(null);setView("new");setNotice("");}
+  function editTrade(t:Trade){
+    const d:Draft={...blank};
+    Object.keys(blank).forEach(k=>{const key=k as keyof Draft;const val=(t as any)[k];(d as any)[k]=["followed_rules","price_behaved_as_expected","rushed_trade","interfered_with_sl_tp"].includes(k)?yn(val):val==null?"":String(val);});
+    setDraft(d);setEditing(t.id);setBeforeFile(null);setAfterFile(null);setSelected(null);setView("new");setNotice("");
   }
+  function set<K extends keyof Draft>(key:K,value:Draft[K]){setDraft(prev=>({...prev,[key]:value}));}
+  async function upload(file:File|null,kind:"before"|"after",oldPath:string){
+    if(!supabase||!session?.user)return oldPath||null;
+    if(!file)return oldPath||null;
+    const ext=file.name.split(".").pop()||"jpg";
+    const path=`${session.user.id}/${crypto.randomUUID()}-${kind}.${ext}`;
+    const {error}=await supabase.storage.from("trade-charts").upload(path,file,{upsert:false,contentType:file.type});
+    if(error)throw error;
+    if(oldPath)await supabase.storage.from("trade-charts").remove([oldPath]);
+    return path;
+  }
+  async function saveTrade(e:FormEvent){
+    e.preventDefault();if(!supabase||!session?.user)return;
+    setBusy(true);setNotice("");
+    try{
+      const old=editing?trades.find(t=>t.id===editing):undefined;
+      const before=await upload(beforeFile,"before",old?.before_chart_path||"");
+      const after=await upload(afterFile,"after",old?.after_chart_path||"");
+      const n=(v:string)=>v.trim()===""?null:Number(v);
+      const pnl=Number(draft.pnl||0);
+      const payload={
+        user_id:session.user.id,trade_date:draft.trade_date||null,traded_at:draft.trade_date?new Date(draft.trade_date+"T12:00:00").toISOString():new Date().toISOString(),
+        market:draft.market,direction:draft.direction,timeframe:draft.timeframe||null,confirmation:draft.confirmation||null,
+        setup_reason:draft.setup_reason||null,market_analysis:draft.market_analysis||null,entry_price:Number(draft.entry_price),
+        stop_loss:n(draft.stop_loss),take_profit:n(draft.take_profit),planned_rr:n(draft.planned_rr),exit_price:n(draft.exit_price),
+        actual_rr:n(draft.actual_rr),pnl,outcome:draft.outcome,notes:draft.notes||null,followed_rules:boolVal(draft.followed_rules),
+        price_behaved_as_expected:boolVal(draft.price_behaved_as_expected),what_went_well:draft.what_went_well||null,
+        what_to_improve:draft.what_to_improve||null,lesson_learned:draft.lesson_learned||null,emotional_state:draft.emotional_state||null,
+        rushed_trade:boolVal(draft.rushed_trade),interfered_with_sl_tp:boolVal(draft.interfered_with_sl_tp),
+        what_learned:draft.what_learned||null,differently_next_time:draft.differently_next_time||null,next_focus:draft.next_focus||null,
+        before_chart_path:before,after_chart_path:after
+      };
+      const result=editing?await supabase.from("trades").update(payload).eq("id",editing):await supabase.from("trades").insert(payload);
+      if(result.error)throw result.error;
+      setNotice(editing?"Trade updated successfully.":"Trade saved to your journal.");await loadTrades();setView("journal");setEditing(null);
+    }catch(err:any){setNotice(err.message||"Could not save this trade.");}
+    finally{setBusy(false);}
+  }
+  async function deleteTrade(t:Trade){
+    if(!supabase||!confirm("Delete this journal entry permanently?"))return;
+    const paths=[t.before_chart_path,t.after_chart_path].filter(Boolean) as string[];
+    if(paths.length)await supabase.storage.from("trade-charts").remove(paths);
+    const {error}=await supabase.from("trades").delete().eq("id",t.id);
+    if(error)setNotice(error.message);else{setSelected(null);setNotice("Trade deleted.");loadTrades();}
+  }
+  async function signOut(){await supabase?.auth.signOut();}
+  const stats=useMemo(()=>{const wins=trades.filter(t=>t.outcome==="Win").length;const pnl=trades.reduce((a,t)=>a+Number(t.pnl||0),0);return {count:trades.length,wins,losses:trades.filter(t=>t.outcome==="Loss").length,rate:trades.length?Math.round(wins/trades.length*100):0,pnl};},[trades]);
+  const field=(label:string,key:keyof Draft,placeholder="",type="text")=><label className="field">{label}<input type={type} value={draft[key] as string} placeholder={placeholder} onChange={e=>set(key,e.target.value as any)} /></label>;
+  const area=(label:string,key:keyof Draft,placeholder="Write your reflection...")=><label className="field full">{label}<textarea value={draft[key] as string} placeholder={placeholder} rows={3} onChange={e=>set(key,e.target.value as any)}/></label>;
+  const choice=(label:string,key:keyof Draft,options:string[])=><label className="field">{label}<select value={draft[key] as string} onChange={e=>set(key,e.target.value as any)}><option value="">Select…</option>{options.map(o=><option key={o} value={o}>{o}</option>)}</select></label>;
+  const yesNo=(label:string,key:keyof Draft)=><label className="field">{label}<select value={draft[key] as string} onChange={e=>set(key,e.target.value as any)}><option value="">Choose…</option><option value="yes">Yes</option><option value="no">No</option></select></label>;
 
-  async function signOut() { await supabase?.auth.signOut(); }
+  if(loading)return <main className="loading">Opening your journal…</main>;
+  if(!session)return <main className="auth-shell"><section className="auth-intro"><a className="brand"><span className="brand-mark">TR</span> THE TRADER’S <b>TRADE REHAB</b></a><div><p className="eyebrow">BACKTESTING JOURNAL</p><h1>Trade with <em>intention.</em></h1><p className="intro-text">Review • Learn • Improve. Discipline builds consistency, one trade at a time.</p><p className="quote">“Learn from every trade.”</p></div><p className="copyright">EAT • PRAY • TRADE • REPEAT</p></section><section className="auth-panel"><form className="auth-card" onSubmit={authenticate}><p className="eyebrow">YOUR PRIVATE JOURNAL</p><h2>{authMode==="signup"?"Create your account":"Welcome back"}</h2><p className="muted">Your trades, chart notes and reflections stay private to your account.</p><div className="tabs"><button type="button" className={authMode==="signup"?"active":""} onClick={()=>setAuthMode("signup")}>Create account</button><button type="button" className={authMode==="login"?"active":""} onClick={()=>setAuthMode("login")}>Sign in</button></div><label className="field">Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required/></label><label className="field">Password<input type="password" minLength={6} value={password} onChange={e=>setPassword(e.target.value)} required/></label><button className="primary full">{authMode==="signup"?"Create my journal":"Sign in"} →</button>{notice&&<p className="notice">{notice}</p>}{!supabase&&<p className="notice">Supabase environment variables are missing.</p>}</form></section></main>;
 
-  const stats = useMemo(() => {
-    const count = trades.length;
-    const wins = trades.filter(t => t.outcome === "Win").length;
-    const net = trades.reduce((sum, t) => sum + Number(t.pnl || 0), 0);
-    return { count, wins, rate: count ? Math.round((wins / count) * 100) : 0, net };
-  }, [trades]);
-
-  if (loading) return <main className="loading">Loading your journal…</main>;
-
-  if (!session) return (
-    <main className="auth-shell">
-      <section className="auth-intro">
-        <a className="brand" href="#"><span className="brand-mark">TR</span> trader<span>rehab</span></a>
-        <div className="intro-copy"><p className="eyebrow">THE TRADER’S RESET</p><h1>Trade with<br/><em>intention.</em></h1><p className="intro-text">A calmer way to track your decisions, understand your patterns, and become a more disciplined trader.</p><div className="quote">“The goal isn’t to win every trade. It’s to learn from every trade.”</div></div>
-        <p className="copyright">A better relationship with the markets starts here.</p>
-      </section>
-      <section className="auth-panel"><div className="auth-card"><p className="eyebrow">YOUR PERSONAL SPACE</p><h2>{mode === "signup" ? "Create your account" : "Welcome back"}</h2><p className="muted">Your journal is private and belongs to you.</p>
-        <div className="tabs"><button className={mode === "signup" ? "active" : ""} onClick={() => setMode("signup")}>Create account</button><button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>Sign in</button></div>
-        <form onSubmit={authenticate}><label>Email address</label><input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" required/><label>Password</label><input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 6 characters" minLength={6} required/><button className="primary full" type="submit">{mode === "signup" ? "Create my journal" : "Sign in"} <span>→</span></button></form>
-        {notice && <p className="notice">{notice}</p>}
-        {!supabase && <div className="setup-warning"><strong>One setup step remains</strong><br/>Connect your Supabase project by adding its URL and anon key to your deployment environment variables. See README for instructions.</div>}
-        <p className="privacy-note">By continuing, you agree to use this space to build better trading habits.</p>
-      </div></section>
-    </main>
-  );
-
-  return <main className="app-shell">
-    <aside className="sidebar"><a className="brand" href="#"><span className="brand-mark">TR</span> trader<span>rehab</span></a><div className="side-label">WORKSPACE</div><a className="side-link selected">▦ <span>Overview</span></a><a className="side-link" href="#history">◷ <span>Trade history</span></a><div className="side-bottom"><div className="avatar">{(session.user.email || "T").slice(0,1).toUpperCase()}</div><div className="user-meta"><strong>{session.user.email}</strong><small>Personal journal</small></div><button className="logout" onClick={signOut} aria-label="Sign out">↗</button></div></aside>
-    <section className="main-content"><header className="topbar"><div><p className="eyebrow">YOUR TRADING SPACE</p><h1>Good to see you.</h1></div><button className="primary" onClick={() => setShowForm(!showForm)}>＋ Log a trade</button></header>
-      <div className="welcome-banner"><div><p className="eyebrow light">ONE TRADE AT A TIME</p><h2>Progress over perfection.</h2><p>Every entry is an opportunity to understand your process a little better.</p></div><div className="banner-symbol">↗</div></div>
-      <div className="section-heading"><div><h2>Your performance</h2><p className="muted">A snapshot of your trading activity</p></div><span className="period">ALL TIME</span></div>
-      <div className="stats-grid"><article className="stat-card"><span>Total trades</span><strong>{stats.count}</strong><small>Recorded in your journal</small></article><article className="stat-card"><span>Win rate</span><strong>{stats.rate}%</strong><small>{stats.wins} winning trades</small></article><article className="stat-card"><span>Net P&amp;L</span><strong className={stats.net >= 0 ? "positive" : "negative"}>{stats.net >= 0 ? "+" : ""}{stats.net.toFixed(2)}</strong><small>Across all recorded trades</small></article></div>
-      {showForm && <form className="trade-form" onSubmit={addTrade}><div className="form-title"><div><h3>Record a trade</h3><p className="muted">Capture the details while they’re fresh.</p></div><button type="button" className="close" onClick={() => setShowForm(false)}>×</button></div><div className="form-grid"><div><label>Market / pair</label><input value={market} onChange={e=>setMarket(e.target.value)} placeholder="e.g. EURUSD" required/></div><div><label>Direction</label><select value={direction} onChange={e=>setDirection(e.target.value as "Long"|"Short")}><option>Long</option><option>Short</option></select></div><div><label>Entry price</label><input type="number" step="any" value={entry} onChange={e=>setEntry(e.target.value)} required/></div><div><label>Exit price</label><input type="number" step="any" value={exit} onChange={e=>setExit(e.target.value)}/></div><div><label>Profit / loss</label><input type="number" step="any" value={pnl} onChange={e=>setPnl(e.target.value)} required placeholder="e.g. 25.50"/></div><div className="wide"><label>Trade notes</label><textarea value={notes} onChange={e=>setNotes(e.target.value)} placeholder="What was your setup? How did you feel? What would you improve?"/></div></div><button className="primary" disabled={saving}>{saving ? "Saving…" : "Save trade"}</button></form>}
-      {notice && <p className="notice">{notice}</p>}
-      <div className="section-heading history-heading" id="history"><div><h2>Recent trades</h2><p className="muted">Your personal trading history</p></div></div>
-      <div className="table-wrap"><table><thead><tr><th>MARKET</th><th>DATE</th><th>POSITION</th><th>RESULT</th><th>NET P&amp;L</th></tr></thead><tbody>{trades.length ? trades.map(t=><tr key={t.id}><td><strong>{t.market}</strong></td><td>{new Date(t.traded_at).toLocaleDateString()}</td><td>{t.direction}</td><td><span className={"result "+t.outcome.toLowerCase()}>{t.outcome}</span></td><td className={Number(t.pnl)>=0?"positive":"negative"}>{Number(t.pnl)>=0?"+":""}{Number(t.pnl).toFixed(2)}</td></tr>) : <tr><td colSpan={5} className="empty"><span className="empty-icon">↗</span><strong>Your first trade starts here.</strong><br/>Log a trade to begin building your trading history.</td></tr>}</tbody></table></div>
-      <footer className="app-footer">TRADER REHAB <span>Reflect. Refine. Repeat.</span></footer>
-    </section>
-  </main>;
+  return <main className="app-shell"><aside className="sidebar"><a className="brand"><span className="brand-mark">TR</span><span>TRADE <b>REHAB</b></span></a><p className="side-label">MY JOURNAL</p><button className={view==="overview"?"nav active":"nav"} onClick={()=>{setView("overview");setSelected(null);}}>▦ Overview</button><button className={view==="journal"?"nav active":"nav"} onClick={()=>{setView("journal");setSelected(null);}}>▤ Trade history</button><button className="nav add-nav" onClick={startNew}>＋ New journal entry</button><div className="side-bottom"><span className="avatar">{(session.user.email||"T")[0].toUpperCase()}</span><div className="user-meta"><b>{session.user.email}</b><small>Personal journal</small></div><button className="logout" onClick={signOut}>↗</button></div></aside>
+  <section className="main-content"><header className="topbar"><div><p className="eyebrow">REVIEW • LEARN • IMPROVE</p><h1>{view==="new"?(editing?"Edit trade journal":"New trade journal"):view==="journal"?"Your trade history":"The Trader’s Trade Rehab"}</h1><p className="muted">{view==="new"?"Capture the full story behind your trade.": "Discipline builds consistency. Learn from every trade."}</p></div><button className="primary" onClick={startNew}>＋ New trade</button></header>
+  {notice&&<p className="notice">{notice}</p>}
+  {view==="overview"&&<><section className="hero"><div><p className="eyebrow light">EAT • PRAY • TRADE • REPEAT</p><h2>Learn from every trade.</h2><p>Build consistency through honest review and intentional practice.</p></div><div className="hero-mark">↗</div></section><div className="section-head"><div><h2>Your performance</h2><p className="muted">A summary of your recorded trades</p></div><button className="text-button" onClick={()=>setView("journal")}>View all trades →</button></div><div className="stats"><article><span>Total trades</span><strong>{stats.count}</strong><small>Journal entries</small></article><article><span>Win rate</span><strong>{stats.rate}%</strong><small>{stats.wins} wins · {stats.losses} losses</small></article><article><span>Net P&amp;L</span><strong className={stats.pnl>=0?"positive":"negative"}>{money(stats.pnl)}</strong><small>All recorded trades</small></article><article><span>Average P&amp;L</span><strong>{money(stats.count?stats.pnl/stats.count:0)}</strong><small>Per trade</small></article></div><div className="section-head"><div><h2>Recent journal entries</h2><p className="muted">Your latest backtesting and trade reviews</p></div></div><TradeTable trades={trades.slice(0,5)} onOpen={setSelected}/></>}
+  {view==="journal"&&<><div className="section-head"><div><h2>All trades ({trades.length})</h2><p className="muted">Select any entry to review its complete journal.</p></div></div><TradeTable trades={trades} onOpen={setSelected}/></>}
+  {selected&&<section className="detail-card"><div className="detail-head"><div><p className="eyebrow">TRADE REVIEW</p><h2>{selected.market} · {selected.direction}</h2><p className="muted">{selected.trade_date||new Date(selected.traded_at).toLocaleDateString()} · {selected.timeframe||"Timeframe not specified"}</p></div><div className="actions"><button className="secondary" onClick={()=>editTrade(selected)}>Edit entry</button><button className="danger" onClick={()=>deleteTrade(selected)}>Delete</button><button className="secondary" onClick={()=>setSelected(null)}>Close</button></div></div><div className="detail-grid">{[["Confirmation",selected.confirmation],["Setup / Reason",selected.setup_reason],["Market analysis",selected.market_analysis],["Entry price",String(selected.entry_price)],["Stop-loss",String(selected.stop_loss??"—")],["Take-profit",String(selected.take_profit??"—")],["Exit price",String(selected.exit_price??"—")],["Planned R:R",String(selected.planned_rr??"—")],["Actual R:R",String(selected.actual_rr??"—")],["P&L",money(Number(selected.pnl))],["Rules followed",selected.followed_rules===null?"—":selected.followed_rules?"Yes":"No"],["Price behaved as expected",selected.price_behaved_as_expected===null?"—":selected.price_behaved_as_expected?"Yes":"No"],["Emotional state",selected.emotional_state],["Rushed trade",selected.rushed_trade===null?"—":selected.rushed_trade?"Yes":"No"],["Interfered with SL/TP",selected.interfered_with_sl_tp===null?"—":selected.interfered_with_sl_tp?"Yes":"No"],["What went well",selected.what_went_well],["What could improve",selected.what_to_improve],["Lesson learned",selected.lesson_learned],["What I learned",selected.what_learned],["Next time",selected.differently_next_time],["My next focus",selected.next_focus],["Notes",selected.notes]].map(([k,v])=><div className="detail-item" key={k}><small>{k}</small><p>{v||"—"}</p></div>)}</div><div className="chart-pair">{selected.before_chart_path&&chartUrls[selected.before_chart_path]&&<figure><img src={chartUrls[selected.before_chart_path]} alt="Before trade chart"/><figcaption>Before trade</figcaption></figure>}{selected.after_chart_path&&chartUrls[selected.after_chart_path]&&<figure><img src={chartUrls[selected.after_chart_path]} alt="After trade chart"/><figcaption>After trade</figcaption></figure>}</div></section>}
+  {view==="new"&&<form className="journal-form" onSubmit={saveTrade}><div className="form-banner"><span>TRADE REHAB · BACKTESTING JOURNAL</span><strong>One trade. One lesson. Better decisions.</strong></div>
+  <JournalSection number="01" title="Trade details" subtitle="Record the context and reason behind the setup"><div className="form-grid">{field("Date","trade_date","","date")}{field("Timeframe","timeframe","e.g. 15M, 1H, 4H")}{field("Pair / Instrument","market","e.g. EURUSD, XAUUSD")}{choice("Direction","direction",["Long","Short"])}{field("Confirmation","confirmation","What confirmed your entry?")}{field("Setup / Reason","setup_reason","Name your strategy or setup")}{area("Market analysis","market_analysis","Describe market structure, trend, key levels and bias.")}</div></JournalSection>
+  <JournalSection number="02" title="Chart analysis" subtitle="Keep visual evidence before and after execution"><div className="upload-grid"><label className="upload-box"><span className="upload-icon">＋</span><b>Before trade</b><small>{beforeFile?.name||"Upload chart screenshot"}</small><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setBeforeFile(e.target.files?.[0]||null)}/></label><label className="upload-box"><span className="upload-icon">＋</span><b>After trade</b><small>{afterFile?.name||"Upload chart screenshot"}</small><input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setAfterFile(e.target.files?.[0]||null)}/></label></div></JournalSection>
+  <JournalSection number="03" title="Trade execution" subtitle="Document risk, entry, exit and outcome"><div className="form-grid">{field("Entry price","entry_price","0.00000","number")}{field("Stop-loss (SL)","stop_loss","0.00000","number")}{field("Take-profit (TP)","take_profit","0.00000","number")}{field("Planned R:R","planned_rr","e.g. 1:3")}{field("Exit price","exit_price","0.00000","number")}{field("Actual R:R","actual_rr","e.g. 1:2.5")}{field("Profit / Loss","pnl","Use positive or negative amount","number")}{choice("Result","outcome",["Win","Loss","Breakeven"])}</div></JournalSection>
+  <JournalSection number="04" title="Post-trade review" subtitle="Evaluate your process, not just the outcome"><div className="form-grid">{yesNo("Did I follow my rules?","followed_rules")}{yesNo("Did price behave as expected?","price_behaved_as_expected")}{area("What did I do correctly?","what_went_well")}{area("What could I have done better?","what_to_improve")}{area("What lesson did I learn?","lesson_learned")}</div></JournalSection>
+  <JournalSection number="05" title="My psychology check" subtitle="Be honest about your emotional state"><div className="form-grid">{choice("Emotional state","emotional_state",["Calm","Anxious","Greedy","Fearful"])}{yesNo("Did I rush the trade?","rushed_trade")}{yesNo("Did I interfere with SL / TP?","interfered_with_sl_tp")}</div></JournalSection>
+  <JournalSection number="06" title="Key takeaways" subtitle="Turn this experience into your next improvement"><div className="form-grid">{area("What I learned from this trade","what_learned")}{area("What I will do differently next time","differently_next_time")}{area("My next focus","next_focus")}{area("Additional notes","notes","Anything else worth remembering?")}</div></JournalSection>
+  <div className="form-actions"><button type="button" className="secondary" onClick={()=>setView("journal")}>Cancel</button><button className="primary" disabled={busy}>{busy?"Saving journal…":editing?"Update journal entry":"Save trade journal"} →</button></div></form>}
+  <footer className="app-footer">THE TRADER’S TRADE REHAB <span>REVIEW • LEARN • IMPROVE</span></footer></section></main>;
 }
+
+function JournalSection({number,title,subtitle,children}:{number:string;title:string;subtitle:string;children:React.ReactNode}){return <section className="journal-section"><div className="journal-section-head"><span>{number}</span><div><h2>{title}</h2><p>{subtitle}</p></div></div>{children}</section>;}
+function TradeTable({trades,onOpen}:{trades:Trade[];onOpen:(t:Trade)=>void}){return <div className="table-wrap"><table><thead><tr><th>DATE</th><th>PAIR / INSTRUMENT</th><th>TIMEFRAME</th><th>DIRECTION</th><th>RESULT</th><th>NET P&amp;L</th><th></th></tr></thead><tbody>{trades.length?trades.map(t=><tr key={t.id}><td>{t.trade_date||new Date(t.traded_at).toLocaleDateString()}</td><td><b>{t.market}</b></td><td>{t.timeframe||"—"}</td><td>{t.direction}</td><td><span className={"result "+t.outcome.toLowerCase()}>{t.outcome}</span></td><td className={Number(t.pnl)>=0?"positive":"negative"}>{money(Number(t.pnl))}</td><td><button className="text-button" onClick={()=>onOpen(t)}>Review →</button></td></tr>):<tr><td colSpan={7} className="empty"><b>No journal entries yet.</b><br/>Create your first full trade review to start building your history.</td></tr>}</tbody></table></div>;}
