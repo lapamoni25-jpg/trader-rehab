@@ -120,7 +120,8 @@ export default function Home() {
     const {error}=await supabase.from("trades").delete().eq("id",t.id);
     if(error)setNotice(error.message);else{setSelected(null);setNotice("Trade deleted.");loadTrades();}
   }
-  async function signOut(){await supabase?.auth.signOut();}\n  function downloadHistoryPdf(){window.print();}
+  async function signOut(){await supabase?.auth.signOut();}
+  function downloadHistoryPdf(){window.print();}
   const stats=useMemo(()=>{const wins=trades.filter(t=>t.outcome==="Win").length;const pnl=trades.reduce((a,t)=>a+Number(t.pnl||0),0);return {count:trades.length,wins,losses:trades.filter(t=>t.outcome==="Loss").length,rate:trades.length?Math.round(wins/trades.length*100):0,pnl};},[trades]);
   const field=(label:string,key:keyof Draft,placeholder="",type="text")=><label className="field">{label}<input type={type} value={draft[key] as string} placeholder={placeholder} onChange={e=>set(key,e.target.value as any)} /></label>;
   const area=(label:string,key:keyof Draft,placeholder="Write your reflection...")=><label className="field full">{label}<textarea value={draft[key] as string} placeholder={placeholder} rows={3} onChange={e=>set(key,e.target.value as any)}/></label>;
