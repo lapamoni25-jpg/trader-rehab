@@ -38,7 +38,9 @@ export default function Home() {
   const [notice,setNotice] = useState("");
   const [busy,setBusy] = useState(false);
   const [beforeFile,setBeforeFile] = useState<File|null>(null);
-  const [afterFile,setAfterFile] = useState<File|null>(null);\n  const [beforePreview,setBeforePreview] = useState<string|null>(null);\n  const [afterPreview,setAfterPreview] = useState<string|null>(null);
+  const [afterFile,setAfterFile] = useState<File|null>(null);
+  const [beforePreview,setBeforePreview] = useState<string|null>(null);
+  const [afterPreview,setAfterPreview] = useState<string|null>(null);
   const [chartUrls,setChartUrls] = useState<Record<string,string>>({});
   const [selected,setSelected] = useState<Trade|null>(null);
   const [authMode,setAuthMode] = useState<"signup"|"login">("signup");
